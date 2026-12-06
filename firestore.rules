@@ -1,0 +1,802 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+
+    // Bootstrapped Super Admin (strictly verifies email_verified == true to prevent email spoofing)
+    function isBootstrappedSuperAdmin() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'hdmaxo05@gmail.com';
+    }
+
+    function hasRole(roles) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/role_assignments/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/role_assignments/$(request.auth.uid)).data.role in roles;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || hasRole(['super_admin']);
+    }
+
+    function isAdmin() {
+      return isBootstrappedSuperAdmin() || hasRole(['super_admin', 'admin']);
+    }
+
+    function isEditor() {
+      return isBootstrappedSuperAdmin() || hasRole(['super_admin', 'admin', 'editor']);
+    }
+
+    function isValidTs(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function reqStr(data, key, minLen, maxLen) {
+      return key in data && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    function optStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function optStrList(data, key, maxSize) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxSize &&
+        (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    function optIntRange(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['userId', 'displayName', 'email', 'accountType', 'assignedRole', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'city', 'bio', 'photoUrl', 'accountType', 'assignedRole', 'createdAt', 'updatedAt']) &&
+             isValidId(data.userId) &&
+             reqStr(data, 'displayName', 1, 120) &&
+             reqStr(data, 'email', 3, 200) &&
+             optStr(data, 'phone', 40) &&
+             optStr(data, 'city', 100) &&
+             optStr(data, 'bio', 600) &&
+             optStr(data, 'photoUrl', 1000) &&
+             data.accountType in ['user', 'ensemble_rep', 'choreographer', 'organization_rep'] &&
+             data.assignedRole in ['user', 'ensemble_rep', 'editor', 'admin', 'super_admin'] &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidRoleAssignment(data) {
+      return data.keys().hasAll(['userId', 'role', 'assignedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'email', 'role', 'assignedBy', 'createdAt', 'updatedAt']) &&
+             isValidId(data.userId) &&
+             optStr(data, 'email', 200) &&
+             data.role in ['user', 'ensemble_rep', 'editor', 'admin', 'super_admin'] &&
+             isValidId(data.assignedBy) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidFavorite(data) {
+      return data.keys().hasAll(['ensembleId', 'ensembleName', 'createdAt']) &&
+             data.keys().hasOnly(['ensembleId', 'ensembleName', 'regionName', 'categoryName', 'coverImage', 'createdAt']) &&
+             isValidId(data.ensembleId) &&
+             reqStr(data, 'ensembleName', 1, 160) &&
+             optStr(data, 'regionName', 120) &&
+             optStr(data, 'categoryName', 120) &&
+             optStr(data, 'coverImage', 1000) &&
+             isValidTs(data.createdAt);
+    }
+
+    function isValidRegion(data) {
+      return data.keys().hasAll(['name', 'shortDescription', 'active', 'sortOrder', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'shortDescription', 'coverImage', 'cities', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
+             reqStr(data, 'name', 2, 120) &&
+             reqStr(data, 'shortDescription', 1, 800) &&
+             optStr(data, 'coverImage', 1000) &&
+             optStrList(data, 'cities', 60) &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             data.active is bool &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'active', 'sortOrder', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'description', 'iconKey', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
+             reqStr(data, 'name', 2, 140) &&
+             optStr(data, 'description', 500) &&
+             optStr(data, 'iconKey', 60) &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             data.active is bool &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidEnsemble(data) {
+      return data.keys().hasAll([
+               'name', 'regionId', 'regionName', 'city', 'categoryId', 'categoryName',
+               'publicationStatus', 'verified', 'featured', 'demoRecord', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'name', 'logoKey', 'coverImage', 'galleryImages', 'shortDescription', 'history',
+               'foundedYear', 'regionId', 'regionName', 'city', 'address', 'categoryId', 'categoryName',
+               'leaderName', 'chiefChoreographer', 'choreographers', 'musicalDirector',
+               'memberCount', 'ageGroups', 'contactPerson', 'contactPhone', 'contactEmail',
+               'website', 'facebookUrl', 'instagramUrl', 'tiktokUrl', 'youtubeUrl',
+               'videoLinks', 'achievements', 'awards', 'festivals', 'organizationId',
+               'popularityScore', 'publicationStatus', 'verified', 'featured', 'demoRecord',
+               'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             reqStr(data, 'name', 2, 180) &&
+             optStr(data, 'logoKey', 500) &&
+             optStr(data, 'coverImage', 1000) &&
+             optStrList(data, 'galleryImages', 25) &&
+             optStr(data, 'shortDescription', 600) &&
+             optStr(data, 'history', 6000) &&
+             optIntRange(data, 'foundedYear', 1800, 2030) &&
+             isValidId(data.regionId) &&
+             reqStr(data, 'regionName', 2, 120) &&
+             reqStr(data, 'city', 1, 120) &&
+             optStr(data, 'address', 240) &&
+             isValidId(data.categoryId) &&
+             reqStr(data, 'categoryName', 2, 140) &&
+             optStr(data, 'leaderName', 140) &&
+             optStr(data, 'chiefChoreographer', 140) &&
+             optStrList(data, 'choreographers', 25) &&
+             optStr(data, 'musicalDirector', 140) &&
+             optIntRange(data, 'memberCount', 0, 5000) &&
+             optStrList(data, 'ageGroups', 12) &&
+             optStr(data, 'contactPerson', 140) &&
+             optStr(data, 'contactPhone', 60) &&
+             optStr(data, 'contactEmail', 200) &&
+             optStr(data, 'website', 500) &&
+             optStr(data, 'facebookUrl', 500) &&
+             optStr(data, 'instagramUrl', 500) &&
+             optStr(data, 'tiktokUrl', 500) &&
+             optStr(data, 'youtubeUrl', 500) &&
+             optStrList(data, 'videoLinks', 20) &&
+             optStrList(data, 'achievements', 40) &&
+             optStrList(data, 'awards', 40) &&
+             optStrList(data, 'festivals', 40) &&
+             optStr(data, 'organizationId', 128) &&
+             optIntRange(data, 'popularityScore', 0, 1000000) &&
+             data.publicationStatus in ['published', 'draft', 'archived'] &&
+             data.verified is bool &&
+             data.featured is bool &&
+             data.demoRecord is bool &&
+             isValidId(data.ownerId) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidChoreographer(data) {
+      return data.keys().hasAll([
+               'fullName', 'specialty', 'regionName', 'contactPublic',
+               'publicationStatus', 'verified', 'featured', 'demoRecord', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'fullName', 'photoUrl', 'specialty', 'biography', 'workplace', 'regionName', 'city',
+               'experienceYears', 'linkedEnsembles', 'awards', 'galleryImages', 'videoLinks',
+               'contactPublic', 'contactPhone', 'contactEmail',
+               'publicationStatus', 'verified', 'featured', 'demoRecord', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             reqStr(data, 'fullName', 2, 140) &&
+             optStr(data, 'photoUrl', 1000) &&
+             reqStr(data, 'specialty', 2, 120) &&
+             optStr(data, 'biography', 4000) &&
+             optStr(data, 'workplace', 200) &&
+             reqStr(data, 'regionName', 2, 120) &&
+             optStr(data, 'city', 120) &&
+             optIntRange(data, 'experienceYears', 0, 90) &&
+             optStrList(data, 'linkedEnsembles', 20) &&
+             optStrList(data, 'awards', 30) &&
+             optStrList(data, 'galleryImages', 20) &&
+             optStrList(data, 'videoLinks', 15) &&
+             data.contactPublic is bool &&
+             optStr(data, 'contactPhone', 60) &&
+             optStr(data, 'contactEmail', 200) &&
+             data.publicationStatus in ['published', 'draft'] &&
+             data.verified is bool &&
+             data.featured is bool &&
+             data.demoRecord is bool &&
+             isValidId(data.ownerId) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll([
+               'name', 'organizationType', 'regionName', 'city',
+               'publicationStatus', 'verified', 'demoRecord', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'name', 'organizationType', 'description', 'regionName', 'city', 'address',
+               'contactPhone', 'contactEmail', 'website', 'coverImage', 'galleryImages',
+               'linkedEnsembles', 'publicationStatus', 'verified', 'demoRecord',
+               'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             reqStr(data, 'name', 2, 180) &&
+             reqStr(data, 'organizationType', 2, 120) &&
+             optStr(data, 'description', 3000) &&
+             reqStr(data, 'regionName', 2, 120) &&
+             reqStr(data, 'city', 1, 120) &&
+             optStr(data, 'address', 240) &&
+             optStr(data, 'contactPhone', 60) &&
+             optStr(data, 'contactEmail', 200) &&
+             optStr(data, 'website', 500) &&
+             optStr(data, 'coverImage', 1000) &&
+             optStrList(data, 'galleryImages', 20) &&
+             optStrList(data, 'linkedEnsembles', 30) &&
+             data.publicationStatus in ['published', 'draft'] &&
+             data.verified is bool &&
+             data.demoRecord is bool &&
+             isValidId(data.ownerId) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll([
+               'title', 'eventType', 'eventDate', 'regionName', 'city', 'venue',
+               'publicationStatus', 'demoRecord', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'title', 'eventType', 'posterImage', 'description', 'eventDate', 'startTime', 'endTime',
+               'venue', 'regionName', 'city', 'organizer', 'participatingEnsembles',
+               'contactInfo', 'registrationUrl', 'galleryImages', 'videoLinks',
+               'publicationStatus', 'demoRecord', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             reqStr(data, 'title', 2, 200) &&
+             reqStr(data, 'eventType', 2, 100) &&
+             optStr(data, 'posterImage', 1000) &&
+             optStr(data, 'description', 4000) &&
+             reqStr(data, 'eventDate', 8, 20) &&
+             optStr(data, 'startTime', 16) &&
+             optStr(data, 'endTime', 16) &&
+             reqStr(data, 'venue', 2, 200) &&
+             reqStr(data, 'regionName', 2, 120) &&
+             reqStr(data, 'city', 1, 120) &&
+             optStr(data, 'organizer', 200) &&
+             optStrList(data, 'participatingEnsembles', 40) &&
+             optStr(data, 'contactInfo', 200) &&
+             optStr(data, 'registrationUrl', 500) &&
+             optStrList(data, 'galleryImages', 25) &&
+             optStrList(data, 'videoLinks', 15) &&
+             data.publicationStatus in ['published', 'draft'] &&
+             data.demoRecord is bool &&
+             isValidId(data.ownerId) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidMediaItem(data) {
+      return data.keys().hasAll([
+               'title', 'mediaType', 'category', 'publicationStatus', 'demoRecord',
+               'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'title', 'mediaType', 'category', 'description', 'coverImage', 'imageUrls',
+               'youtubeUrl', 'linkedEnsembleName', 'linkedEventTitle',
+               'publicationStatus', 'demoRecord', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             reqStr(data, 'title', 2, 200) &&
+             data.mediaType in ['photo_album', 'video'] &&
+             reqStr(data, 'category', 2, 100) &&
+             optStr(data, 'description', 2000) &&
+             optStr(data, 'coverImage', 1000) &&
+             optStrList(data, 'imageUrls', 30) &&
+             optStr(data, 'youtubeUrl', 500) &&
+             optStr(data, 'linkedEnsembleName', 180) &&
+             optStr(data, 'linkedEventTitle', 200) &&
+             data.publicationStatus in ['published', 'draft'] &&
+             data.demoRecord is bool &&
+             isValidId(data.ownerId) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+               'submitterId', 'submitterName', 'submissionType', 'status',
+               'ensembleName', 'description', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'submitterId', 'submitterName', 'submitterEmail', 'submissionType', 'status',
+               'ensembleName', 'regionId', 'regionName', 'city', 'address', 'categoryId', 'categoryName',
+               'foundedYear', 'memberCount', 'leaderName', 'chiefChoreographer', 'musicalDirector',
+               'contactPerson', 'contactPhone', 'contactEmail', 'description', 'socialLink',
+               'reviewNote', 'reviewedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.submitterId) &&
+             reqStr(data, 'submitterName', 1, 140) &&
+             optStr(data, 'submitterEmail', 200) &&
+             data.submissionType in ['new_ensemble', 'correction', 'message'] &&
+             data.status in ['pending', 'in_review', 'needs_info', 'approved', 'rejected'] &&
+             reqStr(data, 'ensembleName', 2, 180) &&
+             optStr(data, 'regionId', 128) &&
+             optStr(data, 'regionName', 120) &&
+             optStr(data, 'city', 120) &&
+             optStr(data, 'address', 240) &&
+             optStr(data, 'categoryId', 128) &&
+             optStr(data, 'categoryName', 140) &&
+             optIntRange(data, 'foundedYear', 1800, 2030) &&
+             optIntRange(data, 'memberCount', 0, 5000) &&
+             optStr(data, 'leaderName', 140) &&
+             optStr(data, 'chiefChoreographer', 140) &&
+             optStr(data, 'musicalDirector', 140) &&
+             optStr(data, 'contactPerson', 140) &&
+             optStr(data, 'contactPhone', 60) &&
+             optStr(data, 'contactEmail', 200) &&
+             reqStr(data, 'description', 3, 5000) &&
+             optStr(data, 'socialLink', 500) &&
+             optStr(data, 'reviewNote', 1000) &&
+             optStr(data, 'reviewedBy', 128) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidPlatformSetting(data) {
+      return data.keys().hasAll([
+               'heroTitle', 'heroSlogan', 'demoNoticeVisible', 'submissionsOpen', 'publicReadable', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'heroTitle', 'heroSlogan', 'announcement', 'demoNoticeVisible',
+               'submissionsOpen', 'publicReadable', 'updatedBy', 'updatedAt'
+             ]) &&
+             reqStr(data, 'heroTitle', 2, 140) &&
+             reqStr(data, 'heroSlogan', 2, 240) &&
+             optStr(data, 'announcement', 400) &&
+             data.demoNoticeVisible is bool &&
+             data.submissionsOpen is bool &&
+             data.publicReadable is bool &&
+             optStr(data, 'updatedBy', 128) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'actorName', 'action', 'targetType', 'targetTitle', 'createdAt']) &&
+             data.keys().hasOnly(['actorId', 'actorName', 'action', 'targetType', 'targetTitle', 'createdAt']) &&
+             isValidId(data.actorId) &&
+             reqStr(data, 'actorName', 1, 140) &&
+             reqStr(data, 'action', 2, 240) &&
+             reqStr(data, 'targetType', 2, 80) &&
+             reqStr(data, 'targetTitle', 1, 200) &&
+             isValidTs(data.createdAt);
+    }
+
+    function isValidNewsArticle(data) {
+      return data.keys().hasAll([
+               'title', 'summary', 'body', 'tag', 'publishedDate',
+               'publicationStatus', 'demoRecord', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'title', 'summary', 'body', 'tag', 'coverImage', 'publishedDate',
+               'publicationStatus', 'demoRecord', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             reqStr(data, 'title', 2, 200) &&
+             reqStr(data, 'summary', 2, 500) &&
+             reqStr(data, 'body', 5, 8000) &&
+             reqStr(data, 'tag', 2, 80) &&
+             optStr(data, 'coverImage', 1000) &&
+             reqStr(data, 'publishedDate', 8, 20) &&
+             data.publicationStatus in ['published', 'draft'] &&
+             data.demoRecord is bool &&
+             isValidId(data.ownerId) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    // 1. User Profiles (PII strictly isolated to owner or Admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (isBootstrappedSuperAdmin() || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       (
+                         incoming().assignedRole == 'user' ||
+                         (isBootstrappedSuperAdmin() && incoming().assignedRole == 'super_admin')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Tier 1: Super Admin updates mirrored role label
+                         (isSuperAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['assignedRole', 'updatedAt'])) ||
+                         // Tier 2: Owner updates own descriptive profile (cannot escalate assignedRole)
+                         (request.auth.uid == userId &&
+                          incoming().assignedRole == existing().assignedRole &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'displayName', 'phone', 'city', 'bio', 'photoUrl', 'accountType', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
+
+      // Per-user Favorites subcollection (strict path wildcard isolation)
+      match /favorites/{ensembleId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(ensembleId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(ensembleId) &&
+                         request.auth.uid == userId &&
+                         isValidFavorite(incoming()) &&
+                         incoming().ensembleId == ensembleId &&
+                         exists(/databases/$(database)/documents/ensembles/$(ensembleId));
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(ensembleId) && request.auth.uid == userId;
+      }
+    }
+
+    // 2. Authoritative RBAC Role Assignments (Super Admin only writes)
+    match /role_assignments/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (isBootstrappedSuperAdmin() || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidRoleAssignment(incoming()) &&
+                       incoming().userId == userId &&
+                       incoming().assignedBy == request.auth.uid &&
+                       isSuperAdmin();
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidRoleAssignment(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().assignedBy == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['role', 'email', 'assignedBy', 'updatedAt']) &&
+                       isSuperAdmin();
+      allow delete: if isSignedIn() && isValidId(userId) && isSuperAdmin();
+    }
+
+    // 3. Georgian Regions
+    match /regions/{regionId} {
+      allow get: if isSignedIn() && isValidId(regionId) && (existing().active == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedSuperAdmin() || isAdmin());
+      allow create: if isSignedIn() && isValidId(regionId) && isValidRegion(incoming()) && isAdmin();
+      allow update: if isSignedIn() &&
+                       isValidId(regionId) &&
+                       isValidRegion(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'shortDescription', 'coverImage', 'cities', 'sortOrder', 'active', 'updatedAt'
+                       ]) &&
+                       isAdmin();
+      allow delete: if isSignedIn() && isValidId(regionId) && isAdmin();
+    }
+
+    // 4. Ensemble Categories
+    match /ensemble_categories/{categoryId} {
+      allow get: if isSignedIn() && isValidId(categoryId) && (existing().active == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedSuperAdmin() || isAdmin());
+      allow create: if isSignedIn() && isValidId(categoryId) && isValidCategory(incoming()) && isAdmin();
+      allow update: if isSignedIn() &&
+                       isValidId(categoryId) &&
+                       isValidCategory(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'description', 'iconKey', 'sortOrder', 'active', 'updatedAt'
+                       ]) &&
+                       isAdmin();
+      allow delete: if isSignedIn() && isValidId(categoryId) && isAdmin();
+    }
+
+    // 5. Ensembles Master Catalog
+    match /ensembles/{ensembleId} {
+      allow get: if isSignedIn() && isValidId(ensembleId) && (
+        existing().publicationStatus == 'published' ||
+        existing().ownerId == request.auth.uid ||
+        isEditor()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.publicationStatus == 'published' ||
+        resource.data.ownerId == request.auth.uid ||
+        isBootstrappedSuperAdmin() ||
+        isEditor()
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(ensembleId) &&
+                       isValidEnsemble(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       isEditor();
+      allow update: if isSignedIn() &&
+                       isValidId(ensembleId) &&
+                       isValidEnsemble(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().ownerId == existing().ownerId &&
+                       (
+                         // Tier 1: Editor/Admin can edit catalog fields and publish/verify
+                         (isEditor() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'name', 'logoKey', 'coverImage', 'galleryImages', 'shortDescription', 'history',
+                            'foundedYear', 'regionId', 'regionName', 'city', 'address', 'categoryId', 'categoryName',
+                            'leaderName', 'chiefChoreographer', 'choreographers', 'musicalDirector',
+                            'memberCount', 'ageGroups', 'contactPerson', 'contactPhone', 'contactEmail',
+                            'website', 'facebookUrl', 'instagramUrl', 'tiktokUrl', 'youtubeUrl',
+                            'videoLinks', 'achievements', 'awards', 'festivals', 'organizationId',
+                            'popularityScore', 'publicationStatus', 'verified', 'featured', 'demoRecord', 'updatedAt'
+                          ])) ||
+                         // Tier 2: Representative owner edits own profile details without self-verifying/publishing
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().publicationStatus == existing().publicationStatus &&
+                          incoming().verified == existing().verified &&
+                          incoming().featured == existing().featured &&
+                          incoming().demoRecord == existing().demoRecord &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'shortDescription', 'history', 'address', 'leaderName', 'chiefChoreographer',
+                            'choreographers', 'musicalDirector', 'memberCount', 'ageGroups',
+                            'contactPerson', 'contactPhone', 'contactEmail', 'website',
+                            'facebookUrl', 'instagramUrl', 'tiktokUrl', 'youtubeUrl',
+                            'coverImage', 'galleryImages', 'videoLinks', 'achievements', 'awards', 'festivals', 'updatedAt'
+                          ]))
+                       );
+      allow delete: if isSignedIn() && isValidId(ensembleId) && isAdmin();
+    }
+
+    // 6. Choreographers & Cultural Leaders
+    match /choreographers/{choreographerId} {
+      allow get: if isSignedIn() && isValidId(choreographerId) && (
+        existing().publicationStatus == 'published' ||
+        existing().ownerId == request.auth.uid ||
+        isEditor()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.publicationStatus == 'published' ||
+        resource.data.ownerId == request.auth.uid ||
+        isBootstrappedSuperAdmin() ||
+        isEditor()
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(choreographerId) &&
+                       isValidChoreographer(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       isEditor();
+      allow update: if isSignedIn() &&
+                       isValidId(choreographerId) &&
+                       isValidChoreographer(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'photoUrl', 'specialty', 'biography', 'workplace', 'regionName', 'city',
+                         'experienceYears', 'linkedEnsembles', 'awards', 'galleryImages', 'videoLinks',
+                         'contactPublic', 'contactPhone', 'contactEmail',
+                         'publicationStatus', 'verified', 'featured', 'demoRecord', 'updatedAt'
+                       ]) &&
+                       isEditor();
+      allow delete: if isSignedIn() && isValidId(choreographerId) && isAdmin();
+    }
+
+    // 7. Cultural Organizations & Centers
+    match /organizations/{orgId} {
+      allow get: if isSignedIn() && isValidId(orgId) && (
+        existing().publicationStatus == 'published' ||
+        existing().ownerId == request.auth.uid ||
+        isEditor()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.publicationStatus == 'published' ||
+        resource.data.ownerId == request.auth.uid ||
+        isBootstrappedSuperAdmin() ||
+        isEditor()
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(orgId) &&
+                       isValidOrganization(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       isEditor();
+      allow update: if isSignedIn() &&
+                       isValidId(orgId) &&
+                       isValidOrganization(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'organizationType', 'description', 'regionName', 'city', 'address',
+                         'contactPhone', 'contactEmail', 'website', 'coverImage', 'galleryImages',
+                         'linkedEnsembles', 'publicationStatus', 'verified', 'demoRecord', 'updatedAt'
+                       ]) &&
+                       isEditor();
+      allow delete: if isSignedIn() && isValidId(orgId) && isAdmin();
+    }
+
+    // 8. Festivals & Events
+    match /events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (
+        existing().publicationStatus == 'published' ||
+        existing().ownerId == request.auth.uid ||
+        isEditor()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.publicationStatus == 'published' ||
+        resource.data.ownerId == request.auth.uid ||
+        isBootstrappedSuperAdmin() ||
+        isEditor()
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(eventId) &&
+                       isValidEvent(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       isEditor();
+      allow update: if isSignedIn() &&
+                       isValidId(eventId) &&
+                       isValidEvent(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'eventType', 'posterImage', 'description', 'eventDate', 'startTime', 'endTime',
+                         'venue', 'regionName', 'city', 'organizer', 'participatingEnsembles',
+                         'contactInfo', 'registrationUrl', 'galleryImages', 'videoLinks',
+                         'publicationStatus', 'demoRecord', 'updatedAt'
+                       ]) &&
+                       isEditor();
+      allow delete: if isSignedIn() && isValidId(eventId) && isAdmin();
+    }
+
+    // 9. Photo Albums & YouTube Videos
+    match /media_items/{mediaId} {
+      allow get: if isSignedIn() && isValidId(mediaId) && (
+        existing().publicationStatus == 'published' ||
+        existing().ownerId == request.auth.uid ||
+        isEditor()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.publicationStatus == 'published' ||
+        resource.data.ownerId == request.auth.uid ||
+        isBootstrappedSuperAdmin() ||
+        isEditor()
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(mediaId) &&
+                       isValidMediaItem(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       isEditor();
+      allow update: if isSignedIn() &&
+                       isValidId(mediaId) &&
+                       isValidMediaItem(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'mediaType', 'category', 'description', 'coverImage', 'imageUrls',
+                         'youtubeUrl', 'linkedEnsembleName', 'linkedEventTitle',
+                         'publicationStatus', 'demoRecord', 'updatedAt'
+                       ]) &&
+                       isEditor();
+      allow delete: if isSignedIn() && isValidId(mediaId) && isAdmin();
+    }
+
+    // 10. Submissions (Ensemble Onboarding, Data Corrections, Admin Messages)
+    match /submissions/{submissionId} {
+      allow get: if isSignedIn() && isValidId(submissionId) && (
+        existing().submitterId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.submitterId == request.auth.uid ||
+        isBootstrappedSuperAdmin() ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(submissionId) &&
+                       isValidSubmission(incoming()) &&
+                       incoming().submitterId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       !('reviewNote' in incoming()) &&
+                       !('reviewedBy' in incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(submissionId) &&
+                       isValidSubmission(incoming()) &&
+                       incoming().submitterId == existing().submitterId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Tier 1: Admin moderates submission status & notes (can override terminal state)
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'reviewNote', 'reviewedBy', 'ensembleName', 'regionId', 'regionName',
+                            'city', 'address', 'categoryId', 'categoryName', 'foundedYear', 'memberCount',
+                            'leaderName', 'chiefChoreographer', 'musicalDirector', 'contactPerson',
+                            'contactPhone', 'contactEmail', 'description', 'socialLink', 'updatedAt'
+                          ])) ||
+                         // Tier 2: Submitter revises only while pending or needs_info (terminal state lock)
+                         (existing().submitterId == request.auth.uid &&
+                          existing().status in ['pending', 'needs_info'] &&
+                          incoming().status == 'pending' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'ensembleName', 'regionId', 'regionName', 'city', 'address',
+                            'categoryId', 'categoryName', 'foundedYear', 'memberCount',
+                            'leaderName', 'chiefChoreographer', 'musicalDirector',
+                            'contactPerson', 'contactPhone', 'contactEmail',
+                            'description', 'socialLink', 'updatedAt'
+                          ]))
+                       );
+      allow delete: if isSignedIn() && isValidId(submissionId) && (
+        isAdmin() || (existing().submitterId == request.auth.uid && existing().status == 'pending')
+      );
+    }
+
+    // 11. Platform Settings & Home Editorial Config
+    match /platform_settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId) && (existing().publicReadable == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.publicReadable == true || isBootstrappedSuperAdmin() || isAdmin());
+      allow create: if isSignedIn() && isValidId(settingId) && isValidPlatformSetting(incoming()) && isAdmin();
+      allow update: if isSignedIn() &&
+                       isValidId(settingId) &&
+                       isValidPlatformSetting(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'heroTitle', 'heroSlogan', 'announcement', 'demoNoticeVisible',
+                         'submissionsOpen', 'publicReadable', 'updatedBy', 'updatedAt'
+                       ]) &&
+                       isAdmin();
+      allow delete: if isSignedIn() && isValidId(settingId) && isSuperAdmin();
+    }
+
+    // 12. Immutable Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isAdmin();
+      allow list: if isSignedIn() && (isBootstrappedSuperAdmin() || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().actorId == request.auth.uid &&
+                       isEditor();
+      allow update, delete: if false;
+    }
+
+    // 13. Folklore News & Articles
+    match /news_articles/{articleId} {
+      allow get: if isSignedIn() && isValidId(articleId) && (
+        existing().publicationStatus == 'published' ||
+        existing().ownerId == request.auth.uid ||
+        isEditor()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.publicationStatus == 'published' ||
+        resource.data.ownerId == request.auth.uid ||
+        isBootstrappedSuperAdmin() ||
+        isEditor()
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(articleId) &&
+                       isValidNewsArticle(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       isEditor();
+      allow update: if isSignedIn() &&
+                       isValidId(articleId) &&
+                       isValidNewsArticle(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'summary', 'body', 'tag', 'coverImage', 'publishedDate',
+                         'publicationStatus', 'demoRecord', 'updatedAt'
+                       ]) &&
+                       isEditor();
+      allow delete: if isSignedIn() && isValidId(articleId) && isAdmin();
+    }
+  }
+}

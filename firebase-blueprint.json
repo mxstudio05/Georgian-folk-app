@@ -1,0 +1,394 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with isolated PII and descriptive account type. Role elevation is enforced separately via RoleAssignment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "displayName": { "type": "string", "description": "User full name or display name." },
+        "email": { "type": "string", "format": "email", "description": "Private email address (PII)." },
+        "phone": { "type": "string", "description": "Optional private contact phone (PII)." },
+        "city": { "type": "string", "description": "Optional city or municipality." },
+        "bio": { "type": "string", "description": "Optional short biography." },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL, local media key, or drawable token." },
+        "accountType": {
+          "type": "string",
+          "enum": ["user", "ensemble_rep", "choreographer", "organization_rep"],
+          "description": "Self-selected account category; never confers admin privileges."
+        },
+        "assignedRole": {
+          "type": "string",
+          "enum": ["user", "ensemble_rep", "editor", "admin", "super_admin"],
+          "description": "Mirrored RBAC role label; modifiable only by super_admin."
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "email", "accountType", "assignedRole", "createdAt", "updatedAt"]
+    },
+    "RoleAssignment": {
+      "title": "RoleAssignment",
+      "description": "Authoritative server-checked RBAC role document writable solely by super_admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Target Firebase Auth UID." },
+        "email": { "type": "string", "format": "email", "description": "Target user email for admin reference." },
+        "role": {
+          "type": "string",
+          "enum": ["user", "ensemble_rep", "editor", "admin", "super_admin"],
+          "description": "Authoritative RBAC role."
+        },
+        "assignedBy": { "type": "string", "description": "Super admin UID who assigned the role." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "role", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "FavoriteEnsemble": {
+      "title": "FavoriteEnsemble",
+      "description": "Saved favorite ensemble bookmark nested under a user's private subcollection.",
+      "type": "object",
+      "properties": {
+        "ensembleId": { "type": "string", "description": "Referenced ensemble document ID." },
+        "ensembleName": { "type": "string", "description": "Cached ensemble name for fast display." },
+        "regionName": { "type": "string", "description": "Cached region name." },
+        "categoryName": { "type": "string", "description": "Cached category name." },
+        "coverImage": { "type": "string", "description": "Cached cover image key or URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["ensembleId", "ensembleName", "createdAt"]
+    },
+    "Region": {
+      "title": "Region",
+      "description": "Georgian historical/administrative region with municipalities/cities.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Region name in Georgian." },
+        "shortDescription": { "type": "string", "description": "Cultural overview of the region." },
+        "coverImage": { "type": "string", "description": "Drawable key or HTTPS image URL." },
+        "cities": { "type": "array", "description": "Bounded list of cities and municipalities." },
+        "sortOrder": { "type": "integer", "description": "Display ordering index." },
+        "active": { "type": "boolean", "description": "Whether region is visible in public catalog." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "shortDescription", "active", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "EnsembleCategory": {
+      "title": "EnsembleCategory",
+      "description": "Folklore discipline or ensemble classification managed by administrators.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Category name in Georgian." },
+        "description": { "type": "string", "description": "Short explanation of the direction." },
+        "iconKey": { "type": "string", "description": "UI icon identifier." },
+        "sortOrder": { "type": "integer", "description": "Display order." },
+        "active": { "type": "boolean", "description": "Whether visible in public filters." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "active", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Ensemble": {
+      "title": "Ensemble",
+      "description": "Georgian folklore ensemble profile covering history, leadership, contacts, social links, achievements, and media.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Ensemble title." },
+        "logoKey": { "type": "string", "description": "Logo asset key or URL." },
+        "coverImage": { "type": "string", "description": "Primary hero photo key or URL." },
+        "galleryImages": { "type": "array", "description": "Additional photo keys or URLs." },
+        "shortDescription": { "type": "string", "description": "Brief summary shown on catalog cards." },
+        "history": { "type": "string", "description": "Detailed history and heritage narrative." },
+        "foundedYear": { "type": "integer", "description": "Year founded (1800-2030)." },
+        "regionId": { "type": "string", "description": "Region document ID." },
+        "regionName": { "type": "string", "description": "Region display name." },
+        "city": { "type": "string", "description": "City or municipality." },
+        "address": { "type": "string", "description": "Street or venue address." },
+        "categoryId": { "type": "string", "description": "Primary category document ID." },
+        "categoryName": { "type": "string", "description": "Primary category display name." },
+        "leaderName": { "type": "string", "description": "General director / leader." },
+        "chiefChoreographer": { "type": "string", "description": "Lead choreographer name." },
+        "choreographers": { "type": "array", "description": "List of choreographer names." },
+        "musicalDirector": { "type": "string", "description": "Musical director / lotbari name." },
+        "memberCount": { "type": "integer", "description": "Total active members." },
+        "ageGroups": { "type": "array", "description": "Age groups participating." },
+        "contactPerson": { "type": "string", "description": "Public representative contact name." },
+        "contactPhone": { "type": "string", "description": "Public contact phone." },
+        "contactEmail": { "type": "string", "description": "Public contact email." },
+        "website": { "type": "string", "description": "Official website URL." },
+        "facebookUrl": { "type": "string", "description": "Facebook page URL." },
+        "instagramUrl": { "type": "string", "description": "Instagram profile URL." },
+        "tiktokUrl": { "type": "string", "description": "TikTok profile URL." },
+        "youtubeUrl": { "type": "string", "description": "YouTube channel URL." },
+        "videoLinks": { "type": "array", "description": "YouTube video URLs." },
+        "achievements": { "type": "array", "description": "Notable milestones and achievements." },
+        "awards": { "type": "array", "description": "Awards and honors." },
+        "festivals": { "type": "array", "description": "Festival participations." },
+        "organizationId": { "type": "string", "description": "Optional parent cultural organization ID." },
+        "popularityScore": { "type": "integer", "description": "Editorial/catalog ranking score." },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft", "archived"], "description": "Catalog visibility status." },
+        "verified": { "type": "boolean", "description": "Admin-verified authentic profile badge." },
+        "featured": { "type": "boolean", "description": "Highlighted on home page." },
+        "demoRecord": { "type": "boolean", "description": "Explicitly marks sample demo entries." },
+        "ownerId": { "type": "string", "description": "Representative/creator UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "regionId", "regionName", "city", "categoryId", "categoryName", "publicationStatus", "verified", "featured", "demoRecord", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Choreographer": {
+      "title": "Choreographer",
+      "description": "Choreographer, lotbari, musical director, folklorist, or cultural specialist profile.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "description": "Full name." },
+        "photoUrl": { "type": "string", "description": "Portrait image key or URL." },
+        "specialty": { "type": "string", "description": "Role: choreographer, musical director, lotbari, folklorist, cultural figure." },
+        "biography": { "type": "string", "description": "Professional biography." },
+        "workplace": { "type": "string", "description": "Primary workplace or cultural center." },
+        "regionName": { "type": "string", "description": "Region in Georgia." },
+        "city": { "type": "string", "description": "City." },
+        "experienceYears": { "type": "integer", "description": "Years of professional experience." },
+        "linkedEnsembles": { "type": "array", "description": "Names or references to linked ensembles." },
+        "awards": { "type": "array", "description": "Honors and awards." },
+        "galleryImages": { "type": "array", "description": "Additional photo keys/URLs." },
+        "videoLinks": { "type": "array", "description": "YouTube links." },
+        "contactPublic": { "type": "boolean", "description": "Whether public contact info is shown." },
+        "contactPhone": { "type": "string", "description": "Public phone (only when contactPublic is true)." },
+        "contactEmail": { "type": "string", "description": "Public email (only when contactPublic is true)." },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"], "description": "Visibility status." },
+        "verified": { "type": "boolean", "description": "Verified badge." },
+        "featured": { "type": "boolean", "description": "Featured on home page." },
+        "demoRecord": { "type": "boolean", "description": "Marks sample demo entry." },
+        "ownerId": { "type": "string", "description": "Creator UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["fullName", "specialty", "regionName", "contactPublic", "publicationStatus", "verified", "featured", "demoRecord", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Cultural center, art school, folklore center, foundation, or festival organizer.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Organization name." },
+        "organizationType": { "type": "string", "description": "Type in Georgian." },
+        "description": { "type": "string", "description": "Overview and mission." },
+        "regionName": { "type": "string", "description": "Region name." },
+        "city": { "type": "string", "description": "City or municipality." },
+        "address": { "type": "string", "description": "Physical address." },
+        "contactPhone": { "type": "string", "description": "Public contact phone." },
+        "contactEmail": { "type": "string", "description": "Public contact email." },
+        "website": { "type": "string", "description": "Website URL." },
+        "coverImage": { "type": "string", "description": "Primary image key or URL." },
+        "galleryImages": { "type": "array", "description": "Additional photo keys/URLs." },
+        "linkedEnsembles": { "type": "array", "description": "Associated ensembles." },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"], "description": "Visibility status." },
+        "verified": { "type": "boolean", "description": "Verified badge." },
+        "demoRecord": { "type": "boolean", "description": "Marks sample demo entry." },
+        "ownerId": { "type": "string", "description": "Creator UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "organizationType", "regionName", "city", "publicationStatus", "verified", "demoRecord", "ownerId", "createdAt", "updatedAt"]
+    },
+    "FolkloreEvent": {
+      "title": "FolkloreEvent",
+      "description": "Festival, concert, competition, or cultural event with schedule and participants.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Event or festival title." },
+        "eventType": { "type": "string", "description": "Festival, concert, competition, masterclass." },
+        "posterImage": { "type": "string", "description": "Poster image key or URL." },
+        "description": { "type": "string", "description": "Full event description." },
+        "eventDate": { "type": "string", "description": "ISO date YYYY-MM-DD." },
+        "startTime": { "type": "string", "description": "Start time HH:mm." },
+        "endTime": { "type": "string", "description": "End time HH:mm." },
+        "venue": { "type": "string", "description": "Venue or courtyard name." },
+        "regionName": { "type": "string", "description": "Region name." },
+        "city": { "type": "string", "description": "City." },
+        "organizer": { "type": "string", "description": "Organizing institution." },
+        "participatingEnsembles": { "type": "array", "description": "Participating ensemble names." },
+        "contactInfo": { "type": "string", "description": "Public contact phone/email." },
+        "registrationUrl": { "type": "string", "description": "Ticket or registration link." },
+        "galleryImages": { "type": "array", "description": "Event photos." },
+        "videoLinks": { "type": "array", "description": "Event YouTube links." },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"], "description": "Visibility status." },
+        "demoRecord": { "type": "boolean", "description": "Marks sample demo entry." },
+        "ownerId": { "type": "string", "description": "Creator UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "eventType", "eventDate", "regionName", "city", "venue", "publicationStatus", "demoRecord", "ownerId", "createdAt", "updatedAt"]
+    },
+    "MediaItem": {
+      "title": "MediaItem",
+      "description": "Photo album / story or YouTube video entry linked to an ensemble or event.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Album or video title." },
+        "mediaType": { "type": "string", "enum": ["photo_album", "video"], "description": "Entry type." },
+        "category": { "type": "string", "description": "Album/video category." },
+        "description": { "type": "string", "description": "Editorial caption or story." },
+        "coverImage": { "type": "string", "description": "Thumbnail or cover photo." },
+        "imageUrls": { "type": "array", "description": "List of photos inside album." },
+        "youtubeUrl": { "type": "string", "description": "YouTube video URL for video items." },
+        "linkedEnsembleName": { "type": "string", "description": "Optional linked ensemble." },
+        "linkedEventTitle": { "type": "string", "description": "Optional linked event." },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"], "description": "Visibility status." },
+        "demoRecord": { "type": "boolean", "description": "Marks sample demo entry." },
+        "ownerId": { "type": "string", "description": "Creator UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "mediaType", "category", "publicationStatus", "demoRecord", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "User-submitted ensemble onboarding request, data correction request, or message to administration.",
+      "type": "object",
+      "properties": {
+        "submitterId": { "type": "string", "description": "Authenticated author UID." },
+        "submitterName": { "type": "string", "description": "Author name." },
+        "submitterEmail": { "type": "string", "description": "Author email." },
+        "submissionType": { "type": "string", "enum": ["new_ensemble", "correction", "message"], "description": "Type of submission." },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in_review", "needs_info", "approved", "rejected"],
+          "description": "Moderation workflow status."
+        },
+        "ensembleName": { "type": "string", "description": "Proposed or referenced ensemble title / message subject." },
+        "regionId": { "type": "string", "description": "Region document ID." },
+        "regionName": { "type": "string", "description": "Region name." },
+        "city": { "type": "string", "description": "City or municipality." },
+        "address": { "type": "string", "description": "Address." },
+        "categoryId": { "type": "string", "description": "Category ID." },
+        "categoryName": { "type": "string", "description": "Category name." },
+        "foundedYear": { "type": "integer", "description": "Founded year." },
+        "memberCount": { "type": "integer", "description": "Member count." },
+        "leaderName": { "type": "string", "description": "Leader name." },
+        "chiefChoreographer": { "type": "string", "description": "Chief choreographer." },
+        "musicalDirector": { "type": "string", "description": "Musical director." },
+        "contactPerson": { "type": "string", "description": "Contact person." },
+        "contactPhone": { "type": "string", "description": "Contact phone." },
+        "contactEmail": { "type": "string", "description": "Contact email." },
+        "description": { "type": "string", "description": "Ensemble history, correction details, or inquiry text." },
+        "socialLink": { "type": "string", "description": "Optional website/social link." },
+        "reviewNote": { "type": "string", "description": "Administrator moderation comment." },
+        "reviewedBy": { "type": "string", "description": "Admin UID who reviewed the submission." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["submitterId", "submitterName", "submissionType", "status", "ensembleName", "description", "createdAt", "updatedAt"]
+    },
+    "PlatformSetting": {
+      "title": "PlatformSetting",
+      "description": "Home page editorial configuration and system flags editable by Admin/Super Admin.",
+      "type": "object",
+      "properties": {
+        "heroTitle": { "type": "string", "description": "Hero banner primary headline." },
+        "heroSlogan": { "type": "string", "description": "Hero banner slogan." },
+        "announcement": { "type": "string", "description": "Optional top announcement banner text." },
+        "demoNoticeVisible": { "type": "boolean", "description": "Whether the demo data transparency notice is shown." },
+        "submissionsOpen": { "type": "boolean", "description": "Whether public ensemble submissions are accepted." },
+        "publicReadable": { "type": "boolean", "description": "Marks config safe for signed-in client read." },
+        "updatedBy": { "type": "string", "description": "Admin UID who last edited settings." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["heroTitle", "heroSlogan", "demoNoticeVisible", "submissionsOpen", "publicReadable", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only administrative activity history.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "description": "UID of editor/admin who performed the action." },
+        "actorName": { "type": "string", "description": "Display name of actor." },
+        "action": { "type": "string", "description": "Action summary in Georgian." },
+        "targetType": { "type": "string", "description": "Entity type affected." },
+        "targetTitle": { "type": "string", "description": "Entity title or identifier." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["actorId", "actorName", "action", "targetType", "targetTitle", "createdAt"]
+    },
+    "NewsArticle": {
+      "title": "NewsArticle",
+      "description": "Folklore journalism, interviews, and cultural announcements.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Article headline." },
+        "summary": { "type": "string", "description": "Short lead text." },
+        "body": { "type": "string", "description": "Full article text." },
+        "tag": { "type": "string", "description": "Topic tag in Georgian." },
+        "coverImage": { "type": "string", "description": "Cover image key or URL." },
+        "publishedDate": { "type": "string", "description": "ISO date YYYY-MM-DD." },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"], "description": "Visibility status." },
+        "demoRecord": { "type": "boolean", "description": "Marks sample demo entry." },
+        "ownerId": { "type": "string", "description": "Author UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "summary", "body", "tag", "publishedDate", "publicationStatus", "demoRecord", "ownerId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profiles with owner/admin-only PII access."
+    },
+    "/users/{userId}/favorites/{ensembleId}": {
+      "schema": { "$ref": "#/entities/FavoriteEnsemble" },
+      "description": "Per-user saved favorite ensembles subcollection."
+    },
+    "/role_assignments/{userId}": {
+      "schema": { "$ref": "#/entities/RoleAssignment" },
+      "description": "Authoritative RBAC role assignments managed strictly by super_admin."
+    },
+    "/regions/{regionId}": {
+      "schema": { "$ref": "#/entities/Region" },
+      "description": "Catalog of 12 Georgian regions and their cities/municipalities."
+    },
+    "/ensemble_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/EnsembleCategory" },
+      "description": "Admin-managed folklore directions and ensemble categories."
+    },
+    "/ensembles/{ensembleId}": {
+      "schema": { "$ref": "#/entities/Ensemble" },
+      "description": "Master catalog of Georgian folklore ensembles."
+    },
+    "/choreographers/{choreographerId}": {
+      "schema": { "$ref": "#/entities/Choreographer" },
+      "description": "Catalog of choreographers, musical directors, lotbars, and folklorists."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Cultural centers, art schools, foundations, and festival organizers."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/FolkloreEvent" },
+      "description": "Festivals, concerts, competitions, and cultural events."
+    },
+    "/media_items/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaItem" },
+      "description": "Photo albums, photo stories, and embedded YouTube videos."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Ensemble onboarding requests, correction reports, and admin messages."
+    },
+    "/platform_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSetting" },
+      "description": "Home editorial content and platform-level toggles."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative activity audit trail."
+    },
+    "/news_articles/{articleId}": {
+      "schema": { "$ref": "#/entities/NewsArticle" },
+      "description": "Folklore news, cultural essays, and heritage stories."
+    }
+  }
+}

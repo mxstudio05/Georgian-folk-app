@@ -1,0 +1,6 @@
+{
+  "name": "Folklore Georgia",
+  "description": "საქართველოს ფოლკლორისა და ქართული ანსამბლების ერთიანი ციფრული პლატფორმა — ანსამბლების, ქორეოგრაფების, რეგიონების, ღონისძიებების, ორგანიზაციებისა და მედიის კატალოგი.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

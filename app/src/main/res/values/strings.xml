@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Folklore Georgia</string>
+    <string name="app_brand_display">FOLKLORE GEORGIA</string>
+    <string name="app_slogan">ქართული ფოლკლორი ერთ სივრცეში</string>
+    <string name="app_subtitle">საქართველოს ფოლკლორისა და ქართული ანსამბლების ერთიანი ციფრული პლატფორმა</string>
+
+    <!-- Auth -->
+    <string name="auth_sign_in_google">Google-ით შესვლა</string>
+    <string name="auth_welcome_hint">შედით Google ანგარიშით კატალოგის დასათვალიერებლად, საყვარელი ანსამბლების შესანახად და ანსამბლის დასამატებლად.</string>
+    <string name="auth_missing_client_id">Google-ით შესვლის კონფიგურაცია ვერ მოიძებნა (default_web_client_id).</string>
+    <string name="auth_unexpected_credential">მიღებულია არასწორი ავტორიზაციის მონაცემი.</string>
+    <string name="auth_sign_in_failed">ავტორიზაცია ვერ შესრულდა. სცადეთ თავიდან.</string>
+    <string name="auth_sign_out">გამოსვლა</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">მთავარი</string>
+    <string name="nav_catalog">ანსამბლები</string>
+    <string name="nav_explore">კატალოგები</string>
+    <string name="nav_events">ღონისძიებები</string>
+    <string name="nav_media">მედია</string>
+    <string name="nav_profile">პროფილი</string>
+    <string name="nav_admin">ადმინი</string>
+
+    <!-- Common -->
+    <string name="action_back">უკან დაბრუნება</string>
+    <string name="action_search">ძიება</string>
+    <string name="action_save">შენახვა</string>
+    <string name="action_cancel">გაუქმება</string>
+    <string name="action_delete">წაშლა</string>
+    <string name="action_edit">რედაქტირება</string>
+    <string name="action_add">დამატება</string>
+    <string name="action_share">გაზიარება</string>
+    <string name="action_see_all">ყველას ნახვა</string>
+    <string name="action_add_ensemble">დაამატე ანსამბლი</string>
+    <string name="action_retry">თავიდან ცდა</string>
+    <string name="action_close">დახურვა</string>
+    <string name="action_clear_filters">ფილტრების გასუფთავება</string>
+
+    <!-- Badges & Demo Transparency -->
+    <string name="badge_demo">დემო</string>
+    <string name="badge_demo_full">დემო მონაცემი</string>
+    <string name="badge_verified">დადასტურებული</string>
+    <string name="demo_transparency_banner">საცდელი მონაცემები: „დემო“ ნიშნით მონიშნული ჩანაწერები საჩვენებელია და არ წარმოადგენს დადასტურებულ რეალურ სტატისტიკას. რეალური ანსამბლები ემატება გადამოწმების შემდეგ.</string>
+
+    <!-- Accessibility -->
+    <string name="cd_brand_logo">Folklore Georgia ლოგო</string>
+    <string name="cd_hero_image">ქართული ხალხური ცეკვის მთავარი ბანერი</string>
+    <string name="cd_favorite_toggle">საყვარელებში დამატება ან წაშლა</string>
+    <string name="cd_open_video">ვიდეოს გახსნა</string>
+    <string name="cd_fullscreen_photo">ფოტოს სრულ ეკრანზე ნახვა</string>
+</resources>
